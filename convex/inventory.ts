@@ -242,3 +242,87 @@ export const _internalUpsertFromReceipt = internalMutation({
     });
   },
 });
+
+/**
+ * Apply a physical stock count in one go. Records what the system expected
+ * vs what was counted (with date/time and who counted), then sets quantities.
+ */
+export const applyStockCount = mutation({
+  args: {
+    businessId: v.id("businesses"),
+    note: v.optional(v.string()),
+    lines: v.array(
+      v.object({ productId: v.id("inventory"), counted: v.number() })
+    ),
+  },
+  handler: async (ctx, args) => {
+    const { user } = await requirePermission(
+      ctx,
+      args.businessId,
+      "edit_inventory"
+    );
+    if (args.lines.length === 0) throw new Error("Nothing was counted");
+
+    const now = Date.now();
+    const recorded = [];
+    let itemsChanged = 0;
+    let shortageValue = 0;
+    let surplusValue = 0;
+
+    for (const line of args.lines) {
+      const item = await ctx.db.get(line.productId);
+      if (!item || item.businessId !== args.businessId) continue;
+      const counted = Math.max(0, line.counted);
+      const diff = counted - item.quantity;
+      if (diff !== 0) {
+        itemsChanged++;
+        if (diff < 0) shortageValue += -diff * item.costPrice;
+        else surplusValue += diff * item.costPrice;
+        await ctx.db.patch(line.productId, { quantity: counted });
+      }
+      recorded.push({
+        productId: line.productId,
+        name: item.name,
+        expected: item.quantity,
+        counted,
+      });
+    }
+
+    await ctx.db.insert("stockCounts", {
+      businessId: args.businessId,
+      countedBy: user._id,
+      note: args.note,
+      itemsCounted: recorded.length,
+      itemsChanged,
+      shortageValue,
+      surplusValue,
+      lines: recorded,
+      createdAt: now,
+    });
+
+    return {
+      itemsCounted: recorded.length,
+      itemsChanged,
+      shortageValue,
+      surplusValue,
+    };
+  },
+});
+
+export const stockCounts = query({
+  args: { businessId: v.id("businesses") },
+  handler: async (ctx, args) => {
+    await requirePermission(ctx, args.businessId, "view_inventory");
+    const counts = await ctx.db
+      .query("stockCounts")
+      .withIndex("by_business", (q) => q.eq("businessId", args.businessId))
+      .order("desc")
+      .take(10);
+    return await Promise.all(
+      counts.map(async (c) => {
+        const u = await ctx.db.get(c.countedBy);
+        return { ...c, countedByName: u?.name || u?.email || "Someone" };
+      })
+    );
+  },
+});

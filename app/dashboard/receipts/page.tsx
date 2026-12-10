@@ -25,9 +25,29 @@ type DraftItem = {
   unit?: string;
 };
 
+async function prepareFile(file: File): Promise<Blob> {
+  if (!file.type.startsWith("image/") || file.size < 1_500_000) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const MAX = 2400; // long edge, keeps small print readable
+    const scale = Math.min(1, MAX / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob: Blob | null = await new Promise((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", 0.9)
+    );
+    return blob && blob.size < file.size ? blob : file;
+  } catch {
+    return file;
+  }
+}
+
 export default function ReceiptsPage() {
   const { businessId, can } = useBusiness();
   const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [activeReceiptId, setActiveReceiptId] = useState<string | null>(null);
 
@@ -62,14 +82,20 @@ export default function ReceiptsPage() {
         // 1. get upload URL
         const url = await generateUploadUrl({ businessId });
         // 2. upload bytes
+        const body = await prepareFile(file);
+        const contentType = body.type || file.type || "image/jpeg";
         const res = await fetch(url, {
           method: "POST",
-          headers: { "Content-Type": file.type },
-          body: file,
+          headers: { "Content-Type": contentType },
+          body,
         });
         const { storageId } = await res.json();
         // 3. register row
-        const receiptId = await registerUpload({ businessId, storageId });
+        const receiptId = await registerUpload({
+          businessId,
+          storageId,
+          contentType,
+        });
         // 4. kick off AI processing (await so we can surface errors)
         toast.loading("Reading receipt…", { id: receiptId });
         const result = await processReceipt({ receiptId });
@@ -85,6 +111,7 @@ export default function ReceiptsPage() {
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
+      if (cameraRef.current) cameraRef.current.value = "";
     }
   };
 
@@ -120,8 +147,16 @@ export default function ReceiptsPage() {
         <input
           ref={fileRef}
           type="file"
-          accept="image/*"
+          accept="image/*,application/pdf"
           multiple
+          className="hidden"
+          onChange={(e) => handleFiles(e.target.files)}
+        />
+        <input
+          ref={cameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
           className="hidden"
           onChange={(e) => handleFiles(e.target.files)}
         />
@@ -137,7 +172,20 @@ export default function ReceiptsPage() {
             </div>
             <div className="font-display text-2xl">Drop receipts here</div>
             <div className="text-[var(--text-muted)] text-sm">
-              or click to choose photos · you can select several at once
+              or click to choose photos or PDFs · several at once is fine
+            </div>
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                cameraRef.current?.click();
+              }}
+              className="sabi-btn-jollof mt-2"
+            >
+              <ScanLine className="w-4 h-4" /> Take a photo
+            </button>
+            <div className="text-[var(--text-muted)] text-xs max-w-sm">
+              For the best reading: lay it flat, good light, whole page in the
+              frame, no fingers over the numbers.
             </div>
           </div>
         )}
@@ -179,13 +227,22 @@ export default function ReceiptsPage() {
               onClick={() => setActiveReceiptId(r._id)}
               className="block w-full text-left"
             >
-              {r.imageUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={r.imageUrl}
-                  alt="receipt"
-                  className="w-full h-32 object-cover"
-                />
+              {r.contentType === "application/pdf" ? (
+                <div
+                  className="w-full h-32 flex items-center justify-center font-display text-2xl"
+                  style={{ background: "var(--bg-deep)", color: "var(--text-muted)" }}
+                >
+                  PDF
+                </div>
+              ) : (
+                r.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={r.imageUrl}
+                    alt="receipt"
+                    className="w-full h-32 object-cover"
+                  />
+                )
               )}
               <div className="p-3">
                 <StatusBadge status={r.status} />
@@ -249,6 +306,8 @@ function ConfirmDialog({
   const [items, setItems] = useState<DraftItem[]>([]);
   const [seeded, setSeeded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [rate, setRate] = useState("");
+  const [converted, setConverted] = useState(false);
 
   // Seed editable state once extraction data arrives
   useEffect(() => {
@@ -264,7 +323,7 @@ function ConfirmDialog({
           sellingPriceNaira: it.unitPrice
             ? Math.round(it.unitPrice * 1.2)
             : undefined,
-          unit: "pcs",
+          unit: it.unit || "pcs",
         }))
       );
       setSeeded(true);
@@ -273,6 +332,26 @@ function ConfirmDialog({
 
   const nonNaira =
     receipt?.extracted?.currency && receipt.extracted.currency !== "NGN";
+
+  const warnings: string[] = receipt?.extracted?.checks?.warnings || [];
+
+  // Turn foreign-currency amounts (e.g. Chinese Yuan) into Naira in one step.
+  const applyRate = () => {
+    const r = parseFloat(rate);
+    if (!r || r <= 0) return toast.error("Enter today's rate first");
+    setExpenseNaira((n) => Math.round(n * r));
+    setItems((prev) =>
+      prev.map((it) => ({
+        ...it,
+        costPriceNaira: Math.round(it.costPriceNaira * r),
+        sellingPriceNaira: it.sellingPriceNaira
+          ? Math.round(it.sellingPriceNaira * r)
+          : undefined,
+      }))
+    );
+    setConverted(true);
+    toast.success("Converted to Naira. Check the figures.");
+  };
 
   const updateItem = (i: number, patch: Partial<DraftItem>) => {
     setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
@@ -324,6 +403,7 @@ function ConfirmDialog({
       const r = await processReceipt({ receiptId: receiptId as any });
       if (r.ok) {
         setSeeded(false); // re-seed from new extraction
+        setConverted(false);
         toast.success("Re-read the receipt");
       } else {
         toast.error(r.error || "Could not read");
@@ -374,26 +454,94 @@ function ConfirmDialog({
           <div className="grid md:grid-cols-2 gap-6">
             {/* Image preview */}
             <div>
-              {receipt.imageUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={receipt.imageUrl}
-                  alt="receipt"
-                  className="w-full rounded-xl border"
-                  style={{ borderColor: "var(--border)" }}
-                />
+              {receipt.contentType === "application/pdf" ? (
+                <a
+                  href={receipt.imageUrl || "#"}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="sabi-btn-secondary w-full"
+                >
+                  Open the PDF to compare
+                </a>
+              ) : (
+                receipt.imageUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={receipt.imageUrl}
+                    alt="receipt"
+                    className="w-full rounded-xl border"
+                    style={{ borderColor: "var(--border)" }}
+                  />
+                )
               )}
-              {receipt.detectedLanguage && (
-                <p className="text-xs text-[var(--text-muted)] mt-2">
-                  Detected language:{" "}
-                  <span className="capitalize">{receipt.detectedLanguage}</span>
-                </p>
-              )}
-              {nonNaira && (
+              <p className="text-xs text-[var(--text-muted)] mt-2">
+                {receipt.detectedLanguage && (
+                  <>
+                    Language:{" "}
+                    <span className="capitalize">{receipt.detectedLanguage}</span>
+                    {" · "}
+                  </>
+                )}
+                {receipt.extracted.handwritten ? "Handwritten · " : ""}
+                {receipt.extracted.date ? `Dated ${receipt.extracted.date} · ` : ""}
+                Uploaded{" "}
+                {new Date(receipt.createdAt).toLocaleString("en-NG", {
+                  day: "numeric",
+                  month: "short",
+                  hour: "numeric",
+                  minute: "2-digit",
+                })}
+              </p>
+
+              {warnings.length === 0 ? (
+                <div
+                  className="mt-3 rounded-xl p-3 text-xs flex items-start gap-2"
+                  style={{ background: "var(--bg-deep)", color: "var(--moss)" }}
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  The numbers add up. Still give it a quick look before saving.
+                </div>
+              ) : (
                 <div className="mt-3 rounded-xl p-3 text-xs bg-jollof/10 text-jollof">
-                  This receipt is in {receipt.extracted.currency}. The amounts
-                  below are the original numbers — please convert them to Naira
-                  before saving.
+                  <div className="font-medium mb-1 flex items-center gap-1">
+                    <AlertCircle className="w-4 h-4" /> Please check these
+                    against the receipt:
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {warnings.map((w, i) => (
+                      <li key={i}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {nonNaira && (
+                <div className="mt-3 rounded-xl p-3 text-xs bg-jollof/10">
+                  <div className="text-jollof mb-2">
+                    This document is in {receipt.extracted.currency}. The amounts
+                    are the original figures. Convert them to Naira before
+                    saving.
+                  </div>
+                  <div className="flex gap-2 items-center">
+                    <span className="shrink-0">
+                      1 {receipt.extracted.currency} = ₦
+                    </span>
+                    <input
+                      type="number"
+                      className="sabi-input !py-1.5"
+                      placeholder="today's rate"
+                      value={rate}
+                      onChange={(e) => setRate(e.target.value)}
+                      disabled={converted}
+                    />
+                    <button
+                      onClick={applyRate}
+                      disabled={converted}
+                      className="sabi-btn-jollof !py-1.5 !px-3 text-xs shrink-0"
+                    >
+                      {converted ? "Converted" : "Convert"}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

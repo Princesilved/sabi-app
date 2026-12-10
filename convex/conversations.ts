@@ -72,12 +72,14 @@ export const _internalCreate = internalMutation({
     userId: v.id("users"),
     businessId: v.id("businesses"),
     language: v.optional(v.string()),
+    title: v.optional(v.string()),
   },
   handler: async (ctx, args) =>
     await ctx.db.insert("conversations", {
       userId: args.userId,
       businessId: args.businessId,
       language: args.language,
+      title: args.title,
       lastMessageAt: Date.now(),
     }),
 });

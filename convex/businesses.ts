@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation, query, internalQuery } from "./_generated/server";
 import {
+  getMembership,
   getCurrentUser,
   requireUser,
   requireMember,
@@ -332,5 +333,168 @@ export const _internalStats = internalQuery({
         0
       ),
     };
+  },
+});
+
+/**
+ * Used by AI actions to check WHO is calling and what they may see.
+ * (Auth carries over from the action into this query.)
+ */
+export const _internalAccess = internalQuery({
+  args: { businessId: v.id("businesses") },
+  handler: async (ctx, args) => {
+    const access = await getMembership(ctx, args.businessId);
+    if (!access || access.membership.status !== "active") return null;
+    const role = access.membership.role;
+    return {
+      userId: access.user._id,
+      role,
+      permissions: (ROLE_PERMISSIONS[
+        role as keyof typeof ROLE_PERMISSIONS
+      ] ?? []) as string[],
+    };
+  },
+});
+
+function naira(kobo: number): string {
+  return `\u20a6${Math.round(kobo / 100).toLocaleString("en-NG")}`;
+}
+
+/**
+ * Plain-language observations about the business, worked out from the
+ * records themselves (no AI call, so it is instant and free).
+ */
+export const insights = query({
+  args: { businessId: v.id("businesses") },
+  handler: async (ctx, args) => {
+    const { membership } = await requireMember(ctx, args.businessId);
+    if (!roleHasPermission(membership.role, "view_revenue")) return [];
+
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const out: { tone: "warn" | "good" | "info"; text: string }[] = [];
+
+    const inventory = await ctx.db
+      .query("inventory")
+      .withIndex("by_business", (q) => q.eq("businessId", args.businessId))
+      .collect();
+
+    // Stock about to finish + best seller (last 14 days of movement)
+    let best: { name: string; sold: number } | null = null;
+    const finishing: { name: string; days: number }[] = [];
+    for (const item of inventory) {
+      const moves = await ctx.db
+        .query("stockMovements")
+        .withIndex("by_product_date", (q) =>
+          q.eq("productId", item._id).gte("createdAt", now - 14 * DAY)
+        )
+        .collect();
+      const sold = moves.reduce((s, m) => s + m.quantity, 0);
+      if (sold > 0) {
+        if (!best || sold > best.sold) best = { name: item.name, sold };
+        const days = Math.floor(item.quantity / (sold / 14));
+        if (days <= 5) finishing.push({ name: item.name, days });
+      }
+    }
+    finishing.sort((a, b) => a.days - b.days);
+    for (const f of finishing.slice(0, 2)) {
+      out.push({
+        tone: "warn",
+        text:
+          f.days <= 0
+            ? `${f.name} is finished or about to finish. Restock now.`
+            : `${f.name} may finish in about ${f.days} day${f.days === 1 ? "" : "s"} at the rate it is selling.`,
+      });
+    }
+    if (best) {
+      out.push({
+        tone: "good",
+        text: `${best.name} is your fastest seller: ${best.sold} sold in the last 14 days.`,
+      });
+    }
+
+    // Money: this 30 days vs the 30 days before
+    const txns = await ctx.db
+      .query("transactions")
+      .withIndex("by_business_date", (q) =>
+        q.eq("businessId", args.businessId).gte("date", now - 60 * DAY)
+      )
+      .collect();
+    let profitNow = 0;
+    let profitBefore = 0;
+    let expensesNow = 0;
+    const byCategory: Record<string, number> = {};
+    for (const t of txns) {
+      const signed = t.type === "revenue" ? t.amount : -t.amount;
+      if (t.date >= now - 30 * DAY) {
+        profitNow += signed;
+        if (t.type === "expense") {
+          expensesNow += t.amount;
+          const c = t.category || "other";
+          byCategory[c] = (byCategory[c] || 0) + t.amount;
+        }
+      } else {
+        profitBefore += signed;
+      }
+    }
+    if (profitBefore > 0) {
+      const change = Math.round(((profitNow - profitBefore) / profitBefore) * 100);
+      if (change <= -10) {
+        out.push({
+          tone: "warn",
+          text: `Profit is down ${Math.abs(change)}% compared with the 30 days before.`,
+        });
+      } else if (change >= 10) {
+        out.push({
+          tone: "good",
+          text: `Profit is up ${change}% compared with the 30 days before.`,
+        });
+      }
+    }
+    const topCategory = Object.entries(byCategory).sort((a, b) => b[1] - a[1])[0];
+    if (
+      topCategory &&
+      topCategory[0] !== "stock_purchase" &&
+      expensesNow > 0 &&
+      topCategory[1] / expensesNow >= 0.4
+    ) {
+      out.push({
+        tone: "info",
+        text: `${topCategory[0].replace("_", " ")} takes ${Math.round(
+          (topCategory[1] / expensesNow) * 100
+        )}% of your spending this month (${naira(topCategory[1])}).`,
+      });
+    }
+
+    // Money tied up in goods that are not moving
+    const slow = inventory.filter(
+      (i) =>
+        i.quantity > 0 &&
+        (i.createdAt ?? 0) < now - 30 * DAY &&
+        (!i.lastSoldAt || i.lastSoldAt < now - 30 * DAY)
+    );
+    if (slow.length > 0) {
+      const tied = slow.reduce((s, i) => s + i.costPrice * i.quantity, 0);
+      out.push({
+        tone: "info",
+        text: `${slow.length} item${slow.length === 1 ? " has" : "s have"} not sold in 30 days. ${naira(tied)} is tied up in them.`,
+      });
+    }
+
+    // Debts
+    const customers = await ctx.db
+      .query("customers")
+      .withIndex("by_business", (q) => q.eq("businessId", args.businessId))
+      .collect();
+    const debtors = customers.filter((c) => c.debt > 0).sort((a, b) => b.debt - a.debt);
+    if (debtors.length > 0) {
+      const total = debtors.reduce((s, c) => s + c.debt, 0);
+      out.push({
+        tone: "warn",
+        text: `Customers owe you ${naira(total)}. ${debtors[0].name} owes the most (${naira(debtors[0].debt)}).`,
+      });
+    }
+
+    return out.slice(0, 6);
   },
 });

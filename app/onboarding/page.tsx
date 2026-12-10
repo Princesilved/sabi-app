@@ -5,18 +5,11 @@ import { useRouter } from "next/navigation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { toast } from "sonner";
+import { LANGUAGES } from "@/lib/languages";
 import { Combobox } from "@/components/ui/combobox";
 import { BUSINESS_TYPES } from "@/lib/business-types";
 import { Check } from "lucide-react";
 
-const LANGUAGES = [
-  { value: "english", label: "English" },
-  { value: "pidgin", label: "Nigerian Pidgin" },
-  { value: "yoruba", label: "Yorùbá" },
-  { value: "igbo", label: "Igbo" },
-  { value: "hausa", label: "Hausa" },
-  { value: "chinese", label: "中文 (Chinese)" },
-];
 
 const PLANS = [
   {
@@ -80,6 +73,10 @@ export default function OnboardingPage() {
     }
     setSubmitting(true);
     try {
+      // Make sure the account row exists first (this is what the
+      // "Server Error" on completeOnboarding was: it ran before sign-in
+      // had finished reaching the database).
+      await ensureUser();
       await completeOnboarding({ preferredLanguage: language, phone });
       await createBusiness({
         name: businessName.trim(),
@@ -150,6 +147,11 @@ export default function OnboardingPage() {
                   }}
                 >
                   {l.label}
+              {l.beta && (
+                <span className="ml-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                  beta
+                </span>
+              )}
                 </button>
               ))}
             </div>

@@ -6,6 +6,15 @@ This is the working full-stack scaffold: landing page, auth, onboarding, command
 
 ---
 
+## Added in v3
+
+- **Advert Studio** — pick a product from stock, Sabi writes the caption and designs the picture (square, status/story, wide). Share from a phone straight into WhatsApp, Instagram, Facebook, TikTok or X.
+- **Stock Count** — count shelves fast, only differences are changed, every count kept with date, time and who counted. Optional blind count.
+- **More accurate receipt reading** — photos or PDFs, handwritten or printed, arithmetic checked and re-read when it does not add up, one-step currency conversion for foreign invoices.
+- **More languages** — Fulfulde, Kanuri, Tiv, Efik/Ibibio, Edo, Urhobo, Ijaw, Igala, Nupe (beta) and Traditional Chinese, with automatic language switching.
+- **"Sabi noticed"** — plain-language insights on the dashboard.
+- **AI respects roles** — the assistant no longer has money figures for roles that are not allowed to see them.
+
 ## What's in v2
 
 - **Light / dark / system theme** — toggle in the sidebar or Settings. Persists per device, no flash on load.

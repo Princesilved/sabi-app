@@ -193,6 +193,26 @@ export default defineSchema({
     .index("by_product", ["productId"])
     .index("by_product_date", ["productId", "createdAt"]),
 
+  // A physical stock count: what the system expected vs what was counted
+  stockCounts: defineTable({
+    businessId: v.id("businesses"),
+    countedBy: v.id("users"),
+    note: v.optional(v.string()),
+    itemsCounted: v.number(),
+    itemsChanged: v.number(),
+    shortageValue: v.number(), // kobo at cost (missing stock)
+    surplusValue: v.number(), // kobo at cost (extra stock found)
+    lines: v.array(
+      v.object({
+        productId: v.id("inventory"),
+        name: v.string(),
+        expected: v.number(),
+        counted: v.number(),
+      })
+    ),
+    createdAt: v.number(),
+  }).index("by_business", ["businessId"]),
+
   customers: defineTable({
     businessId: v.id("businesses"),
     name: v.string(),
@@ -215,6 +235,7 @@ export default defineSchema({
     businessId: v.id("businesses"),
     uploadedBy: v.id("users"),
     storageId: v.id("_storage"),
+    contentType: v.optional(v.string()), // image/jpeg, application/pdf ...
     status: v.string(),
     detectedLanguage: v.optional(v.string()),
     extracted: v.optional(v.any()),

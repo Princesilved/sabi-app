@@ -27,6 +27,7 @@ export const registerUpload = mutation({
   args: {
     businessId: v.id("businesses"),
     storageId: v.id("_storage"),
+    contentType: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { user } = await requirePermission(
@@ -38,6 +39,7 @@ export const registerUpload = mutation({
       businessId: args.businessId,
       uploadedBy: user._id,
       storageId: args.storageId,
+      contentType: args.contentType,
       status: "uploaded",
       createdAt: Date.now(),
     });

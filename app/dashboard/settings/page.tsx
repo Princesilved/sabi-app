@@ -8,18 +8,11 @@ import { useTheme } from "@/components/theme-provider";
 import { useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { LANGUAGES } from "@/lib/languages";
 import { Zap, Sun, Moon, Monitor, Check, Plus } from "lucide-react";
 import { Combobox } from "@/components/ui/combobox";
 import { BUSINESS_TYPES } from "@/lib/business-types";
 
-const LANGUAGES = [
-  { value: "english", label: "English" },
-  { value: "pidgin", label: "Nigerian Pidgin" },
-  { value: "yoruba", label: "Yorùbá" },
-  { value: "igbo", label: "Igbo" },
-  { value: "hausa", label: "Hausa" },
-  { value: "chinese", label: "中文 (Chinese)" },
-];
 
 const PLANS = [
   {
@@ -276,6 +269,11 @@ export default function SettingsPage() {
               }}
             >
               {l.label}
+              {l.beta && (
+                <span className="ml-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                  beta
+                </span>
+              )}
               {me.preferredLanguage === l.value && (
                 <span className="float-right text-jollof text-xs uppercase tracking-wider">
                   Active

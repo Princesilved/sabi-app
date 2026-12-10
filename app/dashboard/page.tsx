@@ -26,6 +26,10 @@ export default function CommandCenterPage() {
     api.businesses.stats,
     businessId ? { businessId, days: 30 } : "skip"
   );
+  const insights = useQuery(
+    api.businesses.insights,
+    businessId && can("view_revenue") ? { businessId } : "skip"
+  );
   const transactions = useQuery(
     api.transactions.list,
     businessId && can("view_revenue") ? { businessId, limit: 8 } : "skip"
@@ -263,6 +267,33 @@ export default function CommandCenterPage() {
               )}
             </div>
           </div>
+
+          {insights && insights.length > 0 && (
+            <div className="sabi-card mb-6">
+              <div className="flex items-center gap-2 mb-3">
+                <Sparkles className="w-4 h-4 text-jollof" />
+                <h3 className="font-display text-xl">Sabi noticed</h3>
+              </div>
+              <ul className="space-y-2">
+                {insights.map((n: any, i: number) => (
+                  <li key={i} className="flex items-start gap-3 text-sm">
+                    <span
+                      className="mt-1.5 w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        background:
+                          n.tone === "warn"
+                            ? "var(--jollof)"
+                            : n.tone === "good"
+                            ? "var(--moss)"
+                            : "var(--gold)",
+                      }}
+                    />
+                    {n.text}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="sabi-card">
