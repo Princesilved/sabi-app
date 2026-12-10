@@ -253,35 +253,26 @@ export default function SettingsPage() {
         <p className="text-sm text-[var(--text-muted)] mb-4">
           Sabi will default to this language. You can mix languages mid-conversation.
         </p>
-        <div className="space-y-2">
-          {LANGUAGES.map((l) => (
-            <button
-              key={l.value}
-              onClick={() => handleLangChange(l.value)}
-              className="w-full text-left px-4 py-3 rounded-xl border transition"
-              style={{
-                borderColor:
-                  me.preferredLanguage === l.value ? "var(--jollof)" : "var(--border)",
-                background:
-                  me.preferredLanguage === l.value
-                    ? "rgba(212,70,33,0.05)"
-                    : "transparent",
-              }}
-            >
-              {l.label}
-              {l.beta && (
-                <span className="ml-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                  beta
-                </span>
-              )}
-              {me.preferredLanguage === l.value && (
-                <span className="float-right text-jollof text-xs uppercase tracking-wider">
-                  Active
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+        <select
+          className="sabi-input"
+          value={me.preferredLanguage || "english"}
+          onChange={(e) => handleLangChange(e.target.value)}
+        >
+          <optgroup label="Most fluent">
+            {LANGUAGES.filter((l) => !l.beta).map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Also available (beta)">
+            {LANGUAGES.filter((l) => l.beta).map((l) => (
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
+            ))}
+          </optgroup>
+        </select>
       </section>
 
       {/* Businesses */}

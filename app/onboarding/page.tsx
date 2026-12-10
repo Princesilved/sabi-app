@@ -135,25 +135,32 @@ export default function OnboardingPage() {
               Pick the language Sabi defaults to. You can change anytime and mix
               languages mid-conversation.
             </p>
-            <div className="space-y-2 mb-8">
-              {LANGUAGES.map((l) => (
-                <button
-                  key={l.value}
-                  onClick={() => setLanguage(l.value)}
-                  className="w-full text-left px-5 py-4 rounded-xl border transition"
-                  style={{
-                    borderColor: language === l.value ? "var(--jollof)" : "var(--border)",
-                    background: language === l.value ? "rgba(212,70,33,0.05)" : "transparent",
-                  }}
-                >
-                  {l.label}
-              {l.beta && (
-                <span className="ml-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                  beta
-                </span>
-              )}
-                </button>
-              ))}
+            <div className="mb-8">
+              <label className="sabi-label">Language</label>
+              <select
+                className="sabi-input text-lg"
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+              >
+                <optgroup label="Most fluent">
+                  {LANGUAGES.filter((l) => !l.beta).map((l) => (
+                    <option key={l.value} value={l.value}>
+                      {l.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Also available (beta)">
+                  {LANGUAGES.filter((l) => l.beta).map((l) => (
+                    <option key={l.value} value={l.value}>
+                      {l.label}
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+              <p className="text-xs text-[var(--text-muted)] mt-2">
+                Beta languages work but Sabi is less fluent in them. You can
+                switch anytime, and mix languages while chatting.
+              </p>
             </div>
             <button onClick={() => setStep(2)} className="sabi-btn-primary w-full">
               Continue →
