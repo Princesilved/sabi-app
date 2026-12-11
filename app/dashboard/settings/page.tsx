@@ -346,6 +346,10 @@ function DangerZone({
   onDeleted: () => void;
 }) {
   const removeBusiness = useMutation(api.businesses.remove);
+  const { user } = useUser();
+  // People who signed up with Google have no password to check.
+  const hasPassword = !!user?.passwordEnabled;
+  const [password, setPassword] = useState("");
   const [open, setOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [finalConfirm, setFinalConfirm] = useState(false);
@@ -358,6 +362,19 @@ function DangerZone({
     }
     setDeleting(true);
     try {
+      if (hasPassword) {
+        const res = await fetch("/api/verify-password", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          toast.error(data.error || "Could not check your password");
+          setDeleting(false);
+          return;
+        }
+      }
       await removeBusiness({ id: businessId, confirmName: confirmText });
       toast.success("Business deleted");
       localStorage.removeItem("sabi:activeBusinessId");
@@ -401,6 +418,24 @@ function DangerZone({
               placeholder={businessName}
             />
           </div>
+          {hasPassword ? (
+            <div>
+              <label className="sabi-label">Your Sabi password</label>
+              <input
+                type="password"
+                autoComplete="current-password"
+                className="sabi-input"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="The password you sign in with"
+              />
+            </div>
+          ) : (
+            <p className="text-xs text-[var(--text-muted)]">
+              You sign in with Google, so there is no Sabi password to check.
+              Typing the business name is your confirmation.
+            </p>
+          )}
           <label className="flex items-start gap-2 cursor-pointer text-sm">
             <input
               type="checkbox"
@@ -418,6 +453,7 @@ function DangerZone({
               onClick={() => {
                 setOpen(false);
                 setConfirmText("");
+                setPassword("");
                 setFinalConfirm(false);
               }}
               className="sabi-btn-secondary flex-1"
@@ -427,7 +463,10 @@ function DangerZone({
             <button
               onClick={handleDelete}
               disabled={
-                deleting || confirmText !== businessName || !finalConfirm
+                deleting ||
+                confirmText !== businessName ||
+                !finalConfirm ||
+                (hasPassword && !password)
               }
               className="sabi-btn-jollof flex-1"
             >
