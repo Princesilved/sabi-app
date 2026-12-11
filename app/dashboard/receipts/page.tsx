@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useBusiness } from "@/components/dashboard/business-context";
 import { toast } from "sonner";
@@ -24,6 +24,26 @@ type DraftItem = {
   sellingPriceNaira?: number;
   unit?: string;
 };
+
+// SHA-256 of the original file, so the same receipt picked twice is caught.
+async function hashFile(file: File): Promise<string | null> {
+  try {
+    const buf = await file.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  } catch {
+    return null;
+  }
+}
+
+function sinceText(ts: number): string {
+  const days = Math.floor((Date.now() - ts) / (24 * 60 * 60 * 1000));
+  if (days <= 0) return "earlier today";
+  if (days === 1) return "yesterday";
+  return `${days} days ago`;
+}
 
 async function prepareFile(file: File): Promise<Blob> {
   if (!file.type.startsWith("image/") || file.size < 1_500_000) return file;
@@ -51,6 +71,7 @@ export default function ReceiptsPage() {
   const [uploading, setUploading] = useState(false);
   const [activeReceiptId, setActiveReceiptId] = useState<string | null>(null);
 
+  const convex = useConvex();
   const generateUploadUrl = useMutation(api.receipts.generateUploadUrl);
   const registerUpload = useMutation(api.receipts.registerUpload);
   const removeReceipt = useMutation(api.receipts.remove);
@@ -79,9 +100,29 @@ export default function ReceiptsPage() {
     setUploading(true);
     try {
       for (const file of Array.from(files)) {
-        // 1. get upload URL
+        // 1. Warn if this exact file was already uploaded.
+        const fileHash = await hashFile(file);
+        if (fileHash) {
+          const dup = await convex.query(api.receipts.checkDuplicateFile, {
+            businessId,
+            fileHash,
+          });
+          if (dup) {
+            const where =
+              dup.status === "confirmed"
+                ? "already saved to your records"
+                : "already uploaded and waiting for review";
+            const ok = window.confirm(
+              `You uploaded this exact file ${sinceText(dup.createdAt)}${
+                dup.vendor ? ` (${dup.vendor})` : ""
+              } — it's ${where}. Upload it again anyway?`
+            );
+            if (!ok) continue;
+          }
+        }
+        // 2. get upload URL
         const url = await generateUploadUrl({ businessId });
-        // 2. upload bytes
+        // 3. upload bytes
         const body = await prepareFile(file);
         const contentType = body.type || file.type || "image/jpeg";
         const res = await fetch(url, {
@@ -90,11 +131,12 @@ export default function ReceiptsPage() {
           body,
         });
         const { storageId } = await res.json();
-        // 3. register row
+        // 4. register row
         const receiptId = await registerUpload({
           businessId,
           storageId,
           contentType,
+          fileHash: fileHash ?? undefined,
         });
         // 4. kick off AI processing (await so we can surface errors)
         toast.loading("Reading receipt…", { id: receiptId });
@@ -364,32 +406,65 @@ function ConfirmDialog({
       { name: "", quantity: 1, costPriceNaira: 0, unit: "pcs" },
     ]);
 
+  const saveOnce = (force: boolean) =>
+    confirm({
+      receiptId: receiptId as any,
+      createExpense,
+      expenseAmount: createExpense ? nairaToKobo(expenseNaira) : undefined,
+      expenseDescription: vendor ? `Purchase from ${vendor}` : undefined,
+      vendor: vendor || undefined,
+      addToInventory,
+      force,
+      items: addToInventory
+        ? items
+            .filter((it) => it.name.trim())
+            .map((it) => ({
+              name: it.name.trim(),
+              quantity: it.quantity,
+              costPrice: nairaToKobo(it.costPriceNaira),
+              sellingPrice: it.sellingPriceNaira
+                ? nairaToKobo(it.sellingPriceNaira)
+                : undefined,
+              unit: it.unit,
+            }))
+        : undefined,
+    });
+
   const handleSave = async () => {
     setSaving(true);
     try {
-      await confirm({
-        receiptId: receiptId as any,
-        createExpense,
-        expenseAmount: createExpense ? nairaToKobo(expenseNaira) : undefined,
-        expenseDescription: vendor ? `Purchase from ${vendor}` : undefined,
-        vendor: vendor || undefined,
-        addToInventory,
-        items: addToInventory
-          ? items
-              .filter((it) => it.name.trim())
-              .map((it) => ({
-                name: it.name.trim(),
-                quantity: it.quantity,
-                costPrice: nairaToKobo(it.costPriceNaira),
-                sellingPrice: it.sellingPriceNaira
-                  ? nairaToKobo(it.sellingPriceNaira)
-                  : undefined,
-                unit: it.unit,
-              }))
-          : undefined,
-      });
-      toast.success("Saved! Expense and stock updated.");
-      onClose();
+      let res = await saveOnce(false);
+
+      if (!res.ok && "alreadyConfirmed" in res && res.alreadyConfirmed) {
+        toast.message("This receipt was already saved — not adding it again.");
+        onClose();
+        return;
+      }
+
+      // Duplicate-expense guard: a matching expense already exists.
+      if (!res.ok && "duplicate" in res && res.duplicate) {
+        const d = res.duplicate;
+        const proceed = window.confirm(
+          `You already logged an expense of ${formatNaira(d.amount)} on ${new Date(
+            d.date
+          ).toLocaleDateString("en-NG", {
+            day: "numeric",
+            month: "short",
+          })} ("${d.description}"). This looks like the same purchase. Save it again anyway?`
+        );
+        if (!proceed) {
+          setSaving(false);
+          return;
+        }
+        res = await saveOnce(true);
+      }
+
+      if (res.ok) {
+        toast.success("Saved! Expense and stock updated.");
+        onClose();
+      } else {
+        toast.error("Could not save. Please try again.");
+      }
     } catch (e: any) {
       toast.error(e.message);
     } finally {

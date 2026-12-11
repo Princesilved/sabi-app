@@ -166,12 +166,78 @@ export const create = mutation({
   },
 });
 
+/**
+ * Delete a transaction that was logged by mistake, and undo its side effects so
+ * the rest of the records stay correct:
+ *  - a sale from stock puts the goods back on the shelf,
+ *  - the customer's spend / debt / visit count is rolled back,
+ *  - a borrow from a neighbor that this sale created is cancelled.
+ * The UI asks the owner to review the entry and confirm before calling this.
+ */
 export const remove = mutation({
   args: { id: v.id("transactions") },
   handler: async (ctx, args) => {
     const txn = await ctx.db.get(args.id);
     if (!txn) return;
     await requirePermission(ctx, txn.businessId, "delete_transaction");
+
+    // 1. Put stock back for a sale that came from our own inventory.
+    if (
+      txn.type === "revenue" &&
+      txn.stockSource !== "borrowed" &&
+      Array.isArray(txn.items)
+    ) {
+      for (const item of txn.items) {
+        if (item.productId) {
+          const product = await ctx.db.get(item.productId);
+          if (product) {
+            await ctx.db.patch(item.productId, {
+              quantity: product.quantity + item.quantity,
+              unitsSold: Math.max(0, (product.unitsSold ?? 0) - item.quantity),
+            });
+          }
+        }
+      }
+    }
+
+    // 2. Roll back the customer's figures.
+    if (txn.customerId) {
+      const customer = await ctx.db.get(txn.customerId);
+      if (customer) {
+        const patch: Record<string, any> = {
+          visitCount: Math.max(0, customer.visitCount - 1),
+        };
+        if (txn.type === "revenue") {
+          patch.totalSpent = Math.max(0, customer.totalSpent - txn.amount);
+          if (txn.isCredit) patch.debt = Math.max(0, customer.debt - txn.amount);
+        }
+        await ctx.db.patch(txn.customerId, patch);
+      }
+    }
+
+    // 3. Cancel a neighbor borrow this sale created.
+    if (txn.neighborId) {
+      const entries = await ctx.db
+        .query("neighborLedger")
+        .withIndex("by_neighbor", (q) => q.eq("neighborId", txn.neighborId!))
+        .collect();
+      let reduce = 0;
+      for (const e of entries) {
+        if (e.relatedTransactionId === args.id) {
+          reduce += e.amount;
+          await ctx.db.delete(e._id);
+        }
+      }
+      if (reduce > 0) {
+        const neighbor = await ctx.db.get(txn.neighborId);
+        if (neighbor) {
+          await ctx.db.patch(txn.neighborId, {
+            iOwe: Math.max(0, neighbor.iOwe - reduce),
+          });
+        }
+      }
+    }
+
     await ctx.db.delete(args.id);
   },
 });

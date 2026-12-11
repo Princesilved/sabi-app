@@ -236,6 +236,7 @@ export default defineSchema({
     uploadedBy: v.id("users"),
     storageId: v.id("_storage"),
     contentType: v.optional(v.string()), // image/jpeg, application/pdf ...
+    fileHash: v.optional(v.string()), // SHA-256 of the file, to catch the same file twice
     status: v.string(),
     detectedLanguage: v.optional(v.string()),
     extracted: v.optional(v.any()),
@@ -243,7 +244,8 @@ export default defineSchema({
     createdAt: v.number(),
   })
     .index("by_business", ["businessId"])
-    .index("by_business_status", ["businessId", "status"]),
+    .index("by_business_status", ["businessId", "status"])
+    .index("by_business_hash", ["businessId", "fileHash"]),
 
   conversations: defineTable({
     userId: v.id("users"),

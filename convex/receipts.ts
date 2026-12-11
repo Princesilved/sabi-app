@@ -28,6 +28,7 @@ export const registerUpload = mutation({
     businessId: v.id("businesses"),
     storageId: v.id("_storage"),
     contentType: v.optional(v.string()),
+    fileHash: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { user } = await requirePermission(
@@ -40,9 +41,36 @@ export const registerUpload = mutation({
       uploadedBy: user._id,
       storageId: args.storageId,
       contentType: args.contentType,
+      fileHash: args.fileHash,
       status: "uploaded",
       createdAt: Date.now(),
     });
+  },
+});
+
+/**
+ * Before uploading, the client checks whether this exact file (same SHA-256)
+ * was already uploaded to this business, so the owner can be warned instead of
+ * adding the same receipt twice. Ignores earlier failed reads.
+ */
+export const checkDuplicateFile = query({
+  args: { businessId: v.id("businesses"), fileHash: v.string() },
+  handler: async (ctx, args) => {
+    await requirePermission(ctx, args.businessId, "upload_receipts");
+    const matches = await ctx.db
+      .query("receipts")
+      .withIndex("by_business_hash", (q) =>
+        q.eq("businessId", args.businessId).eq("fileHash", args.fileHash)
+      )
+      .order("desc")
+      .collect();
+    const hit = matches.find((r) => r.status !== "failed");
+    if (!hit) return null;
+    return {
+      status: hit.status,
+      createdAt: hit.createdAt,
+      vendor: hit.extracted?.vendor ?? null,
+    };
   },
 });
 
@@ -91,6 +119,8 @@ export const confirm = mutation({
     expenseDescription: v.optional(v.string()),
     vendor: v.optional(v.string()),
     addToInventory: v.boolean(),
+    // When true, save even though a matching expense already exists.
+    force: v.optional(v.boolean()),
     items: v.optional(
       v.array(
         v.object({
@@ -111,6 +141,45 @@ export const confirm = mutation({
       receipt.businessId,
       "confirm_receipts"
     );
+
+    if (receipt.status === "confirmed") {
+      // Already saved once — don't let a double-tap create a second expense.
+      return { ok: false as const, alreadyConfirmed: true as const };
+    }
+
+    // Guard against logging the same expense twice: an expense of the exact
+    // same amount in the last 21 days is very likely this receipt again.
+    if (
+      args.createExpense &&
+      args.expenseAmount &&
+      args.expenseAmount > 0 &&
+      !args.force
+    ) {
+      const since = Date.now() - 21 * 24 * 60 * 60 * 1000;
+      const recent = await ctx.db
+        .query("transactions")
+        .withIndex("by_business_type", (q) =>
+          q.eq("businessId", receipt.businessId).eq("type", "expense")
+        )
+        .order("desc")
+        .take(100);
+      const dup = recent.find(
+        (t) =>
+          t.amount === args.expenseAmount &&
+          t.date >= since &&
+          t.receiptId !== args.receiptId
+      );
+      if (dup) {
+        return {
+          ok: false as const,
+          duplicate: {
+            amount: dup.amount,
+            date: dup.date,
+            description: dup.description,
+          },
+        };
+      }
+    }
 
     // Create expense
     if (args.createExpense && args.expenseAmount && args.expenseAmount > 0) {
@@ -148,7 +217,7 @@ export const confirm = mutation({
     }
 
     await ctx.db.patch(args.receiptId, { status: "confirmed" });
-    return { ok: true };
+    return { ok: true as const };
   },
 });
 
