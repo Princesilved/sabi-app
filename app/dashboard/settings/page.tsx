@@ -12,6 +12,7 @@ import { LANGUAGES } from "@/lib/languages";
 import { Zap, Sun, Moon, Monitor, Check, Plus } from "lucide-react";
 import { Combobox } from "@/components/ui/combobox";
 import { BUSINESS_TYPES } from "@/lib/business-types";
+import { InstallApp } from "@/components/install-app";
 
 
 const PLANS = [
@@ -319,6 +320,10 @@ export default function SettingsPage() {
           ))}
         </div>
       </section>
+
+      <div className="mt-6">
+        <InstallApp />
+      </div>
 
       {addBizOpen && (
         <AddBusinessDialog onClose={() => setAddBizOpen(false)} />

@@ -6,11 +6,12 @@ import { api } from "@/convex/_generated/api";
 import { useBusiness } from "@/components/dashboard/business-context";
 import { formatNaira, nairaToKobo } from "@/lib/currency";
 import { timeAgo } from "@/lib/utils";
-import { Plus, X, Phone } from "lucide-react";
+import { Plus, X, Phone, MessageCircle } from "lucide-react";
+import { whatsappLink } from "@/lib/share";
 import { toast } from "sonner";
 
 export default function CustomersPage() {
-  const { businessId } = useBusiness();
+  const { businessId, businessName, can } = useBusiness();
   const customers = useQuery(
     api.customers.list,
     businessId ? { businessId } : "skip"
@@ -108,12 +109,32 @@ export default function CustomersPage() {
             </div>
 
             {c.debt > 0 && (
-              <button
-                onClick={() => setPaying(c)}
-                className="w-full text-sm py-2 border border-ink/15 rounded-full hover:border-jollof hover:text-jollof transition"
-              >
-                Record payment
-              </button>
+              <div className="flex gap-2">
+                {can("record_payment") && (
+                  <button
+                    onClick={() => setPaying(c)}
+                    className="flex-1 text-sm py-2 border border-ink/15 rounded-full hover:border-jollof hover:text-jollof transition"
+                  >
+                    Record payment
+                  </button>
+                )}
+                <a
+                  href={whatsappLink(
+                    c.phone,
+                    `Hello ${c.name}, this is a friendly reminder from ${
+                      businessName || "us"
+                    }. Your outstanding balance is ${formatNaira(
+                      c.debt
+                    )}. Kindly make payment when you can. Thank you.`
+                  )}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-1 text-sm py-2 border border-ink/15 rounded-full hover:border-jollof hover:text-jollof transition flex items-center justify-center gap-1"
+                  title={c.phone ? "Send a WhatsApp reminder" : "No phone saved: WhatsApp will ask who to send to"}
+                >
+                  <MessageCircle className="w-4 h-4" /> Remind
+                </a>
+              </div>
             )}
           </div>
         ))}

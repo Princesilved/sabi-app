@@ -70,6 +70,7 @@ export default defineSchema({
     type: v.optional(v.string()), // producer | distributor | importer | wholesaler | other
     notes: v.optional(v.string()),
     totalPurchased: v.number(), // kobo, lifetime cost of goods sourced from them
+    balanceOwed: v.optional(v.number()), // kobo we still owe this supplier
     createdAt: v.number(),
   })
     .index("by_business", ["businessId"])
@@ -144,6 +145,9 @@ export default defineSchema({
     paymentMethod: v.optional(v.string()), // cash | transfer | pos | credit
     isCredit: v.optional(v.boolean()),
     saleType: v.optional(v.string()), // retail | wholesale
+    discount: v.optional(v.number()), // kobo taken off the whole sale
+    // Set on a return/refund entry (amount is negative): the sale it reverses.
+    returnOf: v.optional(v.id("transactions")),
     date: v.number(),
     createdAt: v.number(), // precise timestamp, always set
     receiptId: v.optional(v.id("receipts")),
@@ -154,7 +158,48 @@ export default defineSchema({
     .index("by_business_date", ["businessId", "date"])
     .index("by_business_type", ["businessId", "type"])
     .index("by_customer", ["customerId"])
-    .index("by_neighbor", ["neighborId"]),
+    .index("by_neighbor", ["neighborId"])
+    .index("by_return_of", ["returnOf"]),
+
+  // Who deleted / edited / refunded what, and when. Never editable.
+  auditLog: defineTable({
+    businessId: v.id("businesses"),
+    userId: v.id("users"),
+    userName: v.string(),
+    action: v.string(), // deleted_log | edited_log | return | deleted_receipt
+    summary: v.string(),
+    amount: v.optional(v.number()), // kobo
+    createdAt: v.number(),
+  }).index("by_business", ["businessId"]),
+
+  // Goods taken from a supplier on credit, and payments made to them.
+  supplierLedger: defineTable({
+    businessId: v.id("businesses"),
+    supplierId: v.id("suppliers"),
+    kind: v.union(v.literal("credit"), v.literal("payment")),
+    amount: v.number(), // kobo
+    note: v.optional(v.string()),
+    createdBy: v.id("users"),
+    createdAt: v.number(),
+  })
+    .index("by_business", ["businessId"])
+    .index("by_supplier", ["supplierId"]),
+
+  // End-of-day till count vs what the records say.
+  cashCloses: defineTable({
+    businessId: v.id("businesses"),
+    dayStart: v.number(), // local midnight of the day being closed
+    openingFloat: v.number(), // kobo
+    cashIn: v.number(),
+    cashOut: v.number(),
+    expectedCash: v.number(),
+    countedCash: v.number(),
+    difference: v.number(), // counted - expected (negative = short)
+    note: v.optional(v.string()),
+    closedBy: v.id("users"),
+    closedByName: v.string(),
+    createdAt: v.number(),
+  }).index("by_business_day", ["businessId", "dayStart"]),
 
   inventory: defineTable({
     businessId: v.id("businesses"),

@@ -187,7 +187,7 @@ You can help with product knowledge, selling prices, adverts, customer messages 
     .slice(0, 20)
     .map(
       (t) =>
-        `- ${new Date(t.date).toLocaleDateString("en-NG")}: ${t.type === "revenue" ? "+" : "-"}${formatNaira(t.amount)} (${t.description}${t.category ? `, ${t.category}` : ""})`
+        `- ${new Date(t.date).toLocaleDateString("en-NG")}: ${t.type === "revenue" && t.amount >= 0 ? "+" : "-"}${formatNaira(Math.abs(t.amount))} (${t.amount < 0 ? "RETURN/REFUND: " : ""}${t.description}${t.category ? `, ${t.category}` : ""})`
     )
     .join("\n");
   const debtors = customers

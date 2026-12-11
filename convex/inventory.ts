@@ -1,15 +1,26 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { requirePermission } from "./auth";
+import { roleHasPermission } from "./permissions";
 
 export const list = query({
   args: { businessId: v.id("businesses") },
   handler: async (ctx, args) => {
-    await requirePermission(ctx, args.businessId, "view_inventory");
-    return await ctx.db
+    const { membership } = await requirePermission(
+      ctx,
+      args.businessId,
+      "view_inventory"
+    );
+    const items = await ctx.db
       .query("inventory")
       .withIndex("by_business", (q) => q.eq("businessId", args.businessId))
       .collect();
+    // Cost prices are money figures. Roles that only sell or market
+    // (sales rep, marketer) get the stock list without them.
+    const seesCost =
+      roleHasPermission(membership.role, "view_revenue") ||
+      roleHasPermission(membership.role, "edit_inventory");
+    return seesCost ? items : items.map((i) => ({ ...i, costPrice: 0 }));
   },
 });
 
@@ -18,8 +29,15 @@ export const get = query({
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item) return null;
-    await requirePermission(ctx, item.businessId, "view_inventory");
-    return item;
+    const { membership } = await requirePermission(
+      ctx,
+      item.businessId,
+      "view_inventory"
+    );
+    const seesCost =
+      roleHasPermission(membership.role, "view_revenue") ||
+      roleHasPermission(membership.role, "edit_inventory");
+    return seesCost ? item : { ...item, costPrice: 0 };
   },
 });
 
@@ -41,7 +59,12 @@ export const create = mutation({
     barcode: v.optional(v.string()),
     // "Money runs inventory": optionally record how this stock was paid for.
     recordCost: v.optional(
-      v.union(v.literal("none"), v.literal("expense"), v.literal("borrowed"))
+      v.union(
+        v.literal("none"),
+        v.literal("expense"),
+        v.literal("borrowed"),
+        v.literal("supplier_credit")
+      )
     ),
     neighborId: v.optional(v.id("neighbors")), // when recordCost = borrowed
   },
@@ -86,6 +109,44 @@ export const create = mutation({
           quantity: args.quantity,
           productId: itemId,
           note: "Stock taken on credit from neighbor",
+          createdBy: user._id,
+          createdAt: now,
+        });
+      }
+    }
+
+    if (recordCost === "supplier_credit" && totalCost > 0) {
+      const supplierName = (args.supplier || "").trim();
+      if (!supplierName) {
+        throw new Error("Enter the supplier's name to record goods taken on credit");
+      }
+      let supplier = await ctx.db
+        .query("suppliers")
+        .withIndex("by_business_name", (q) =>
+          q.eq("businessId", args.businessId).eq("name", supplierName)
+        )
+        .first();
+      if (!supplier) {
+        const id = await ctx.db.insert("suppliers", {
+          businessId: args.businessId,
+          name: supplierName,
+          totalPurchased: 0,
+          balanceOwed: 0,
+          createdAt: now,
+        });
+        supplier = await ctx.db.get(id);
+      }
+      if (supplier) {
+        await ctx.db.patch(supplier._id, {
+          balanceOwed: (supplier.balanceOwed ?? 0) + totalCost,
+          totalPurchased: supplier.totalPurchased + totalCost,
+        });
+        await ctx.db.insert("supplierLedger", {
+          businessId: args.businessId,
+          supplierId: supplier._id,
+          kind: "credit",
+          amount: totalCost,
+          note: `${args.quantity} ${args.unit || "pcs"} ${args.name}`,
           createdBy: user._id,
           createdAt: now,
         });

@@ -258,8 +258,8 @@ export default function CommandCenterPage() {
                         className="font-display text-lg shrink-0 ml-2"
                         style={{ color: t.type === "revenue" ? "var(--moss)" : "var(--jollof)" }}
                       >
-                        {t.type === "revenue" ? "+" : "−"}
-                        {formatNaira(t.amount)}
+                        {t.type === "revenue" && t.amount >= 0 ? "+" : "−"}
+                        {formatNaira(Math.abs(t.amount))}
                       </div>
                     </div>
                   ))}

@@ -84,7 +84,8 @@ export function AddTransactionDialog({
   const [expDescription, setExpDescription] = useState("");
   const [expCategory, setExpCategory] = useState("");
 
-  const saleTotal = useMemo(
+  const [discount, setDiscount] = useState("");
+  const grossTotal = useMemo(
     () =>
       items.reduce(
         (sum, it) => sum + (it.unitPriceNaira || 0) * (it.quantity || 0),
@@ -92,6 +93,11 @@ export function AddTransactionDialog({
       ),
     [items]
   );
+  const discountNaira = Math.min(
+    Math.max(0, parseFloat(discount) || 0),
+    grossTotal
+  );
+  const saleTotal = grossTotal - discountNaira;
 
   if (!open) return null;
 
@@ -141,6 +147,7 @@ export function AddTransactionDialog({
   };
 
   const resetAndClose = () => {
+    setDiscount("");
     setItems([{ name: "", quantity: 1, unitPriceNaira: 0, costPriceNaira: 0 }]);
     setCustomerId("");
     setStockSource("inventory");
@@ -155,6 +162,10 @@ export function AddTransactionDialog({
     const validItems = items.filter((it) => it.name.trim() && it.quantity > 0);
     if (validItems.length === 0) {
       toast.error("Add at least one item");
+      return;
+    }
+    if (paymentMethod === "credit" && !customerId) {
+      toast.error("Pick the customer who is taking these goods on credit");
       return;
     }
     if (stockSource === "borrowed" && !neighborId) {
@@ -189,6 +200,7 @@ export function AddTransactionDialog({
         })),
         paymentMethod,
         isCredit: paymentMethod === "credit",
+        discount: discountNaira > 0 ? nairaToKobo(discountNaira) : undefined,
         date: Date.now(),
       });
       toast.success(`Logged ${formatNaira(nairaToKobo(saleTotal))} sale`);
@@ -501,6 +513,26 @@ export function AddTransactionDialog({
                 </p>
               )}
             </div>
+
+            {/* Discount */}
+            <div className="mb-4 flex items-center gap-3">
+              <label className="sabi-label !mb-0 shrink-0">Discount (₦)</label>
+              <input
+                type="number"
+                step={100}
+                min={0}
+                className="sabi-input !py-2"
+                placeholder="0"
+                value={discount}
+                onChange={(e) => setDiscount(e.target.value)}
+              />
+            </div>
+            {discountNaira > 0 && (
+              <div className="flex items-center justify-between text-sm text-[var(--text-muted)] mb-1">
+                <span>Before discount</span>
+                <span>{formatNaira(nairaToKobo(grossTotal))}</span>
+              </div>
+            )}
 
             {/* Total + submit */}
             <div

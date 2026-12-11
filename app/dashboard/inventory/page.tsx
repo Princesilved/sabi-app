@@ -22,6 +22,14 @@ export default function InventoryPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const canEdit = can("edit_inventory");
+  // Cost price and margin are money figures: hidden from roles that only sell or market.
+  const showCost = canEdit || can("view_revenue");
+  const DAY = 24 * 60 * 60 * 1000;
+  const expiring = (items || [])
+    .filter(
+      (i: any) => i.quantity > 0 && i.expiryDate && i.expiryDate < Date.now() + 30 * DAY
+    )
+    .sort((a: any, b: any) => a.expiryDate - b.expiryDate);
 
   if (!businessId) return null;
 
@@ -46,6 +54,44 @@ export default function InventoryPage() {
           </button>
         )}
       </div>
+
+      {/* Expiring soon */}
+      {expiring.length > 0 && (
+        <div className="sabi-card mb-6" style={{ borderColor: "var(--jollof)" }}>
+          <div className="flex items-center gap-2 mb-3">
+            <AlertTriangle className="w-4 h-4 text-jollof" />
+            <h3 className="font-display text-xl">Expiring within 30 days</h3>
+          </div>
+          <div className="space-y-2">
+            {expiring.map((i: any) => {
+              const days = Math.ceil((i.expiryDate - Date.now()) / DAY);
+              return (
+                <div key={i._id} className="flex items-center justify-between text-sm py-1">
+                  <span>
+                    {i.name}{" "}
+                    <span className="text-[var(--text-muted)]">
+                      ({i.quantity} {i.unit || "left"})
+                    </span>
+                  </span>
+                  <span className="text-jollof">
+                    {days <= 0
+                      ? "Expired"
+                      : `${days} day${days === 1 ? "" : "s"} left`}
+                    <span className="text-[var(--text-muted)]">
+                      {" · "}
+                      {new Date(i.expiryDate).toLocaleDateString("en-NG", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Running out soon (velocity) */}
       {runningOut && runningOut.length > 0 && (
@@ -147,7 +193,7 @@ export default function InventoryPage() {
                       )}
                     </div>
                     <div className="col-span-2 text-sm">
-                      {formatNaira(item.costPrice)}
+                      {showCost ? formatNaira(item.costPrice) : "—"}
                     </div>
                     <div className="col-span-2 text-sm font-medium">
                       {formatNaira(item.sellingPrice)}
@@ -162,7 +208,7 @@ export default function InventoryPage() {
                             : "text-jollof"
                         }`}
                       >
-                        {margin}%
+                        {showCost ? `${margin}%` : "—"}
                       </span>
                     </div>
                     <div className="col-span-1 flex justify-end">
@@ -229,13 +275,17 @@ function InventoryDialog({
     item?.lowStockThreshold?.toString() || "5"
   );
   // "Money runs inventory" — how was this new stock paid for?
-  const [recordCost, setRecordCost] = useState<"none" | "expense" | "borrowed">(
-    "none"
+  const [recordCost, setRecordCost] = useState<
+    "none" | "expense" | "borrowed" | "supplier_credit"
+  >("none");
+  const [expiry, setExpiry] = useState<string>(
+    item?.expiryDate ? new Date(item.expiryDate).toISOString().slice(0, 10) : ""
   );
+  const { can } = useBusiness();
   const [costNeighborId, setCostNeighborId] = useState("");
   const neighbors = useQuery(
     api.neighbors.list,
-    !item ? { businessId } : "skip"
+    !item && can("view_neighbors") ? { businessId } : "skip"
   );
   const [submitting, setSubmitting] = useState(false);
 
@@ -259,9 +309,15 @@ function InventoryDialog({
           supplier: supplier || undefined,
           producer: producer || undefined,
           lowStockThreshold: parseInt(threshold) || undefined,
+          expiryDate: expiry ? new Date(expiry + "T23:59").getTime() : undefined,
         });
         toast.success("Item updated");
       } else {
+        if (recordCost === "supplier_credit" && !supplier.trim()) {
+          toast.error("Enter the supplier's name above");
+          setSubmitting(false);
+          return;
+        }
         if (recordCost === "borrowed" && !costNeighborId) {
           toast.error("Choose which neighbor you took this stock from");
           setSubmitting(false);
@@ -278,6 +334,7 @@ function InventoryDialog({
           supplier: supplier || undefined,
           producer: producer || undefined,
           lowStockThreshold: parseInt(threshold) || undefined,
+          expiryDate: expiry ? new Date(expiry + "T23:59").getTime() : undefined,
           recordCost,
           neighborId:
             recordCost === "borrowed"
@@ -417,6 +474,16 @@ function InventoryDialog({
             </div>
           </div>
 
+          <div>
+            <label className="sabi-label">Expiry date (if it can expire)</label>
+            <input
+              type="date"
+              className="sabi-input"
+              value={expiry}
+              onChange={(e) => setExpiry(e.target.value)}
+            />
+          </div>
+
           {/* Money runs inventory — record how this new stock was paid for */}
           {!item && (
             <div
@@ -428,7 +495,10 @@ function InventoryDialog({
                 {[
                   { v: "none", label: "Don't record now" },
                   { v: "expense", label: "Record as an expense (I paid for it)" },
-                  { v: "borrowed", label: "Borrowed from a neighbor (on credit)" },
+                  { v: "supplier_credit", label: "On credit from the supplier (pay later)" },
+                  ...(can("view_neighbors")
+                    ? [{ v: "borrowed", label: "Borrowed from a neighbor (on credit)" }]
+                    : []),
                 ].map((opt) => (
                   <label
                     key={opt.v}
@@ -462,6 +532,8 @@ function InventoryDialog({
                 <p className="text-xs text-[var(--text-muted)] mt-2">
                   {recordCost === "expense"
                     ? "An expense of cost × quantity will be logged automatically."
+                    : recordCost === "supplier_credit"
+                    ? "Cost × quantity is added to what you owe this supplier. It becomes an expense when you pay them."
                     : "You'll owe this neighbor cost × quantity, added to your ledger."}
                 </p>
               )}

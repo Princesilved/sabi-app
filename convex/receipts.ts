@@ -7,6 +7,7 @@ import {
 } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { requirePermission, requireMember } from "./auth";
+import { writeAudit } from "./audit";
 
 /**
  * Step 1: get a short-lived upload URL for the client to POST the image to.
@@ -226,13 +227,23 @@ export const remove = mutation({
   handler: async (ctx, args) => {
     const receipt = await ctx.db.get(args.id);
     if (!receipt) return;
-    await requirePermission(ctx, receipt.businessId, "upload_receipts");
+    const { user } = await requirePermission(
+      ctx,
+      receipt.businessId,
+      "upload_receipts"
+    );
     // Only unconfirmed receipts can be deleted — confirmed ones are part of the records.
     if (receipt.status === "confirmed") {
       throw new Error(
         "This receipt is already saved to your records and can't be deleted."
       );
     }
+    await writeAudit(ctx, {
+      businessId: receipt.businessId,
+      user,
+      action: "deleted_receipt",
+      summary: `Deleted an unsaved receipt${receipt.extracted?.vendor ? ` from ${receipt.extracted.vendor}` : ""}`,
+    });
     await ctx.storage.delete(receipt.storageId);
     await ctx.db.delete(args.id);
   },

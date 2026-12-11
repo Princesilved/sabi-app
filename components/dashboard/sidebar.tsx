@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { UserButton } from "@clerk/nextjs";
@@ -18,6 +19,12 @@ import {
   Sun,
   Moon,
   Monitor,
+  Truck,
+  FileBarChart,
+  Banknote,
+  History,
+  Menu,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useBusiness } from "@/components/dashboard/business-context";
@@ -33,8 +40,12 @@ const NAV = [
   { href: "/dashboard/adverts", label: "Advert Studio", icon: Megaphone, perm: "generate_adverts" },
   { href: "/dashboard/customers", label: "Customers", icon: Users, perm: "view_customers" },
   { href: "/dashboard/neighbors", label: "Neighbors", icon: Handshake, perm: "view_neighbors" },
+  { href: "/dashboard/suppliers", label: "Suppliers", icon: Truck, perm: "view_expenses" },
+  { href: "/dashboard/cash-close", label: "Cash Close", icon: Banknote, perm: "view_revenue" },
+  { href: "/dashboard/reports", label: "Reports", icon: FileBarChart, perm: "view_revenue" },
   { href: "/dashboard/assistant", label: "AI Assistant", icon: Sparkles, perm: "use_assistant" },
   { href: "/dashboard/team", label: "Team", icon: UserCog, perm: "invite_members" },
+  { href: "/dashboard/activity", label: "Activity", icon: History, perm: "edit_business" },
   { href: "/dashboard/settings", label: "Settings", icon: Settings, perm: null },
 ];
 
@@ -93,7 +104,7 @@ export function Sidebar() {
 
   return (
     <aside
-      className="hidden lg:flex w-64 shrink-0 flex-col px-5 py-6 sticky top-0 h-screen"
+      className="hidden lg:flex w-64 shrink-0 flex-col px-5 py-6 sticky top-0 h-screen no-print"
       style={{
         background: "var(--paper)",
         borderRight: "1px solid var(--border)",
@@ -114,7 +125,7 @@ export function Sidebar() {
         </div>
       )}
 
-      <nav className="flex-1 space-y-1">
+      <nav className="flex-1 space-y-1 overflow-y-auto min-h-0">
         {nav.map((item) => {
           const Icon = item.icon;
           const isActive =
@@ -162,33 +173,87 @@ export function Sidebar() {
 export function MobileNav() {
   const pathname = usePathname();
   const { can } = useBusiness();
-  const nav = visibleNav(can).slice(0, 5);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const all = visibleNav(can);
+  const nav = all.slice(0, 4);
+  const rest = all.slice(4);
+  const isActive = (href: string) =>
+    href === "/dashboard" ? pathname === "/dashboard" : pathname.startsWith(href);
+  const restActive = rest.some((i) => isActive(i.href));
+
   return (
-    <nav
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-30 px-2 py-2 flex justify-around"
-      style={{
-        background: "var(--paper)",
-        borderTop: "1px solid var(--border)",
-      }}
-    >
-      {nav.map((item) => {
-        const Icon = item.icon;
-        const isActive =
-          item.href === "/dashboard"
-            ? pathname === "/dashboard"
-            : pathname.startsWith(item.href);
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className="flex flex-col items-center gap-1 px-3 py-2 rounded-xl"
-            style={{ color: isActive ? "var(--jollof)" : "var(--text-muted)" }}
+    <>
+      {moreOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-black/40 no-print"
+          onClick={() => setMoreOpen(false)}
+        >
+          <div
+            className="absolute bottom-0 left-0 right-0 rounded-t-2xl p-4 pb-6 max-h-[75vh] overflow-y-auto animate-rise"
+            style={{ background: "var(--paper)" }}
+            onClick={(e) => e.stopPropagation()}
           >
-            <Icon className="w-5 h-5" />
-            <span className="text-[10px]">{item.label.split(" ")[0]}</span>
-          </Link>
-        );
-      })}
-    </nav>
+            <div className="flex items-center justify-between mb-3 px-1">
+              <span className="font-display text-2xl">More</span>
+              <button onClick={() => setMoreOpen(false)} aria-label="Close">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {rest.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setMoreOpen(false)}
+                    className="flex flex-col items-center gap-2 px-2 py-4 rounded-xl text-center"
+                    style={{
+                      background: "var(--bg-deep)",
+                      color: isActive(item.href) ? "var(--jollof)" : "var(--text)",
+                    }}
+                  >
+                    <Icon className="w-5 h-5" />
+                    <span className="text-xs">{item.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+      <nav
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 px-2 py-2 flex justify-around no-print"
+        style={{
+          background: "var(--paper)",
+          borderTop: "1px solid var(--border)",
+        }}
+      >
+        {nav.map((item) => {
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className="flex flex-col items-center gap-1 px-3 py-2 rounded-xl"
+              style={{ color: isActive(item.href) ? "var(--jollof)" : "var(--text-muted)" }}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-[10px]">{item.label.split(" ")[0]}</span>
+            </Link>
+          );
+        })}
+        {rest.length > 0 && (
+          <button
+            onClick={() => setMoreOpen(true)}
+            className="flex flex-col items-center gap-1 px-3 py-2 rounded-xl"
+            style={{ color: restActive ? "var(--jollof)" : "var(--text-muted)" }}
+          >
+            <Menu className="w-5 h-5" />
+            <span className="text-[10px]">More</span>
+          </button>
+        )}
+      </nav>
+    </>
   );
 }

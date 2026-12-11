@@ -219,6 +219,9 @@ export const stats = query({
       revenueToday = 0,
       expensesToday = 0;
     for (const t of txns) {
+      // A customer paying off a debt is cash coming in, not a new sale:
+      // the sale was already counted when it was made on credit.
+      if (t.category === "debt_payment") continue;
       if (t.type === "revenue") {
         revenue += t.amount;
         if (t.date >= todayStart.getTime()) revenueToday += t.amount;
@@ -299,6 +302,9 @@ export const _internalStats = internalQuery({
       revenueToday = 0,
       expensesToday = 0;
     for (const t of txns) {
+      // A customer paying off a debt is cash coming in, not a new sale:
+      // the sale was already counted when it was made on credit.
+      if (t.category === "debt_payment") continue;
       if (t.type === "revenue") {
         revenue += t.amount;
         if (t.date >= todayStart.getTime()) revenueToday += t.amount;
@@ -425,6 +431,9 @@ export const insights = query({
     let expensesNow = 0;
     const byCategory: Record<string, number> = {};
     for (const t of txns) {
+      // A customer paying off a debt is cash coming in, not a new sale:
+      // the sale was already counted when it was made on credit.
+      if (t.category === "debt_payment") continue;
       const signed = t.type === "revenue" ? t.amount : -t.amount;
       if (t.date >= now - 30 * DAY) {
         profitNow += signed;
@@ -478,6 +487,24 @@ export const insights = query({
       out.push({
         tone: "info",
         text: `${slow.length} item${slow.length === 1 ? " has" : "s have"} not sold in 30 days. ${naira(tied)} is tied up in them.`,
+      });
+    }
+
+    // Goods about to expire
+    const expiring = inventory
+      .filter(
+        (i) => i.quantity > 0 && i.expiryDate && i.expiryDate < now + 30 * DAY
+      )
+      .sort((x, y) => (x.expiryDate ?? 0) - (y.expiryDate ?? 0));
+    if (expiring.length > 0) {
+      const first = expiring[0];
+      const days = Math.ceil(((first.expiryDate ?? 0) - now) / DAY);
+      out.unshift({
+        tone: "warn",
+        text:
+          days <= 0
+            ? `${first.name} has expired. Take it off the shelf.${expiring.length > 1 ? ` ${expiring.length - 1} more item(s) expire within 30 days.` : ""}`
+            : `${first.name} expires in ${days} day${days === 1 ? "" : "s"}.${expiring.length > 1 ? ` ${expiring.length - 1} more item(s) expire within 30 days.` : ""}`,
       });
     }
 
