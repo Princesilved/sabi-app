@@ -220,6 +220,7 @@ export default defineSchema({
     lastSoldAt: v.optional(v.number()),
     expiryDate: v.optional(v.number()),
     imageUrl: v.optional(v.string()),
+    imageId: v.optional(v.id("_storage")), // product photo (also used in adverts)
     barcode: v.optional(v.string()),
     createdAt: v.optional(v.number()),
   })

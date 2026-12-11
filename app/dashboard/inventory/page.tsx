@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useBusiness } from "@/components/dashboard/business-context";
 import { formatNaira, nairaToKobo, koboToNaira } from "@/lib/currency";
-import { Plus, X, AlertTriangle, Edit2, Trash2 } from "lucide-react";
+import { Plus, X, AlertTriangle, Edit2, Trash2, Camera, ImagePlus, LayoutGrid, List } from "lucide-react";
+import { compressImage } from "@/lib/image";
 import { toast } from "sonner";
 import { hintsForType } from "@/lib/business-hints";
 
@@ -21,6 +22,8 @@ export default function InventoryPage() {
   );
   const [addOpen, setAddOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
+  const [view, setView] = useState<"list" | "photos">("list");
+  const withoutPhoto = (items || []).filter((i: any) => !i.imageUrl).length;
   const canEdit = can("edit_inventory");
   // Cost price and margin are money figures: hidden from roles that only sell or market.
   const showCost = canEdit || can("view_revenue");
@@ -48,12 +51,103 @@ export default function InventoryPage() {
             Stock that <span className="italic">talks.</span>
           </h1>
         </div>
-        {canEdit && (
-          <button onClick={() => setAddOpen(true)} className="sabi-btn-jollof">
-            <Plus className="w-4 h-4" /> Add item
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          <div
+            className="flex rounded-full border overflow-hidden text-xs"
+            style={{ borderColor: "var(--border)" }}
+          >
+            {(
+              [
+                ["list", "List", List],
+                ["photos", "Photos", LayoutGrid],
+              ] as const
+            ).map(([value, label, Icon]) => (
+              <button
+                key={value}
+                onClick={() => setView(value)}
+                className="px-3 py-2 flex items-center gap-1.5 transition"
+                style={
+                  view === value
+                    ? { background: "var(--jollof)", color: "#fff" }
+                    : { color: "var(--text-muted)" }
+                }
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+          {canEdit && (
+            <button onClick={() => setAddOpen(true)} className="sabi-btn-jollof">
+              <Plus className="w-4 h-4" /> Add item
+            </button>
+          )}
+        </div>
       </div>
+
+      {canEdit && items && items.length > 0 && withoutPhoto > 0 && (
+        <button
+          onClick={() => setView("photos")}
+          className="w-full text-left rounded-xl px-4 py-3 mb-6 text-sm flex items-center gap-3"
+          style={{ background: "var(--bg-deep)" }}
+        >
+          <Camera className="w-4 h-4 text-jollof shrink-0" />
+          <span>
+            {withoutPhoto} of {items.length} item{items.length === 1 ? "" : "s"}{" "}
+            {withoutPhoto === 1 ? "has" : "have"} no photo yet. A photo makes the
+            item easy to recognise and is used automatically when you make an
+            advert for it.
+          </span>
+        </button>
+      )}
+
+      {view === "photos" && items && items.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 mb-6">
+          {items.map((item: any) => {
+            const isLow =
+              item.lowStockThreshold && item.quantity <= item.lowStockThreshold;
+            return (
+              <button
+                key={item._id}
+                onClick={() => canEdit && setEditing(item)}
+                className="sabi-card !p-0 overflow-hidden text-left"
+                style={{ cursor: canEdit ? "pointer" : "default" }}
+              >
+                <div
+                  className="aspect-square flex items-center justify-center"
+                  style={{ background: "var(--bg-deep)" }}
+                >
+                  {item.imageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={item.imageUrl}
+                      alt={item.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="text-center text-[var(--text-muted)] text-xs">
+                      <Camera className="w-6 h-6 mx-auto mb-1" />
+                      {canEdit ? "Add photo" : "No photo"}
+                    </div>
+                  )}
+                </div>
+                <div className="p-3">
+                  <div className="font-medium text-sm truncate">{item.name}</div>
+                  <div className="flex items-baseline justify-between mt-1">
+                    <span className="text-sm">{formatNaira(item.sellingPrice)}</span>
+                    <span
+                      className="text-xs"
+                      style={{ color: isLow ? "var(--jollof)" : "var(--text-muted)" }}
+                    >
+                      {item.quantity} {item.unit || "left"}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Expiring soon */}
       {expiring.length > 0 && (
@@ -123,7 +217,12 @@ export default function InventoryPage() {
         </div>
       )}
 
-      <div className="sabi-card !p-0 overflow-hidden">
+      <div
+        className="sabi-card !p-0 overflow-hidden"
+        style={{
+          display: view === "photos" && items && items.length > 0 ? "none" : undefined,
+        }}
+      >
         {items === undefined && (
           <div className="p-8 text-center text-ink/50 text-sm">Loading…</div>
         )}
@@ -168,11 +267,29 @@ export default function InventoryPage() {
                     key={item._id}
                     className="grid grid-cols-12 gap-3 px-5 py-4 items-center hover:bg-cream-deep/20 transition"
                   >
-                    <div className="col-span-4">
-                      <div className="font-medium">{item.name}</div>
-                      <div className="text-xs text-ink/50">
-                        {item.category || "—"}
-                        {item.supplier && ` · ${item.supplier}`}
+                    <div className="col-span-4 flex items-center gap-3 min-w-0">
+                      <div
+                        className="w-10 h-10 rounded-lg overflow-hidden shrink-0 flex items-center justify-center"
+                        style={{ background: "var(--bg-deep)" }}
+                      >
+                        {item.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={item.imageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Camera className="w-4 h-4 text-[var(--text-muted)]" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">{item.name}</div>
+                        <div className="text-xs text-ink/50 truncate">
+                          {item.category || "—"}
+                          {item.supplier && ` · ${item.supplier}`}
+                        </div>
                       </div>
                     </div>
                     <div className="col-span-2">
@@ -258,6 +375,40 @@ function InventoryDialog({
   const create = useMutation(api.inventory.create);
   const update = useMutation(api.inventory.update);
   const remove = useMutation(api.inventory.remove);
+  const getPhotoUploadUrl = useMutation(api.inventory.generatePhotoUploadUrl);
+
+  // Product photo: optional, but recommended (it is reused in Advert Studio)
+  const photoInput = useRef<HTMLInputElement>(null);
+  const [photo, setPhoto] = useState<Blob | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(
+    item?.imageUrl || null
+  );
+  const [photoRemoved, setPhotoRemoved] = useState(false);
+
+  const onPickPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const small = await compressImage(file);
+      setPhoto(small);
+      setPhotoPreview(URL.createObjectURL(small));
+      setPhotoRemoved(false);
+    } catch (e: any) {
+      toast.error(e.message || "Could not use that photo");
+    }
+  };
+
+  const uploadPhoto = async () => {
+    if (!photo) return undefined;
+    const uploadUrl = await getPhotoUploadUrl({ businessId });
+    const res = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": "image/jpeg" },
+      body: photo,
+    });
+    if (!res.ok) throw new Error("The photo did not upload. Check your network and try again.");
+    const { storageId } = await res.json();
+    return storageId;
+  };
 
   const [name, setName] = useState(item?.name || "");
   const [quantity, setQuantity] = useState(item?.quantity?.toString() || "0");
@@ -297,9 +448,12 @@ function InventoryDialog({
     const sell = parseFloat(sellingPrice) || 0;
     setSubmitting(true);
     try {
+      const imageId = await uploadPhoto();
       if (item) {
         await update({
           id: item._id,
+          imageId,
+          removePhoto: photoRemoved && !imageId ? true : undefined,
           name: name.trim(),
           quantity: parseInt(quantity) || 0,
           unit,
@@ -325,6 +479,7 @@ function InventoryDialog({
         }
         await create({
           businessId,
+          imageId,
           name: name.trim(),
           quantity: parseInt(quantity) || 0,
           unit,
@@ -372,6 +527,69 @@ function InventoryDialog({
         </div>
 
         <div className="space-y-4 mb-6">
+          <div>
+            <label className="sabi-label">
+              Photo{" "}
+              <span className="normal-case tracking-normal text-jollof">
+                · recommended
+              </span>
+            </label>
+            <input
+              ref={photoInput}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                onPickPhoto(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => photoInput.current?.click()}
+                className="w-24 h-24 rounded-xl overflow-hidden shrink-0 flex items-center justify-center border border-dashed"
+                style={{ borderColor: "var(--border)", background: "var(--bg-deep)" }}
+              >
+                {photoPreview ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={photoPreview} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  <ImagePlus className="w-6 h-6 text-[var(--text-muted)]" />
+                )}
+              </button>
+              <div className="min-w-0">
+                <div className="flex gap-2 mb-1.5">
+                  <button
+                    type="button"
+                    onClick={() => photoInput.current?.click()}
+                    className="sabi-btn-secondary text-xs"
+                  >
+                    <Camera className="w-4 h-4" />{" "}
+                    {photoPreview ? "Change" : "Take or choose photo"}
+                  </button>
+                  {photoPreview && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhoto(null);
+                        setPhotoPreview(null);
+                        setPhotoRemoved(true);
+                      }}
+                      className="sabi-btn-secondary text-xs"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <p className="text-xs text-[var(--text-muted)]">
+                  You can skip this, but a clear photo helps staff pick the right
+                  item and is used when you advertise it.
+                </p>
+              </div>
+            </div>
+          </div>
+
           <div>
             <label className="sabi-label">Product name</label>
             <input

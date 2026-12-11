@@ -3,6 +3,35 @@ import { internalMutation, internalQuery, mutation, query } from "./_generated/s
 import { requirePermission } from "./auth";
 import { roleHasPermission } from "./permissions";
 
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+
+/** Check an uploaded product photo really is a picture of a sensible size. */
+async function checkPhoto(ctx: any, imageId: any) {
+  const meta = await ctx.db.system.get(imageId);
+  if (!meta) throw new Error("The photo did not upload. Please try again.");
+  const isImage = (meta.contentType || "").startsWith("image/");
+  if (!isImage || meta.size > MAX_PHOTO_BYTES) {
+    await ctx.storage.delete(imageId);
+    throw new Error(
+      isImage ? "That photo is too large (5 MB at most)." : "That file is not a picture."
+    );
+  }
+}
+
+async function withPhotoUrl(ctx: any, item: any) {
+  if (!item.imageId) return item;
+  return { ...item, imageUrl: (await ctx.storage.getUrl(item.imageId)) ?? undefined };
+}
+
+/** Short-lived address the browser uploads a product photo to. */
+export const generatePhotoUploadUrl = mutation({
+  args: { businessId: v.id("businesses") },
+  handler: async (ctx, args) => {
+    await requirePermission(ctx, args.businessId, "edit_inventory");
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
 export const list = query({
   args: { businessId: v.id("businesses") },
   handler: async (ctx, args) => {
@@ -20,7 +49,8 @@ export const list = query({
     const seesCost =
       roleHasPermission(membership.role, "view_revenue") ||
       roleHasPermission(membership.role, "edit_inventory");
-    return seesCost ? items : items.map((i) => ({ ...i, costPrice: 0 }));
+    const visible = seesCost ? items : items.map((i) => ({ ...i, costPrice: 0 }));
+    return await Promise.all(visible.map((i) => withPhotoUrl(ctx, i)));
   },
 });
 
@@ -37,7 +67,7 @@ export const get = query({
     const seesCost =
       roleHasPermission(membership.role, "view_revenue") ||
       roleHasPermission(membership.role, "edit_inventory");
-    return seesCost ? item : { ...item, costPrice: 0 };
+    return await withPhotoUrl(ctx, seesCost ? item : { ...item, costPrice: 0 });
   },
 });
 
@@ -57,6 +87,7 @@ export const create = mutation({
     supplierId: v.optional(v.id("suppliers")),
     expiryDate: v.optional(v.number()),
     barcode: v.optional(v.string()),
+    imageId: v.optional(v.id("_storage")),
     // "Money runs inventory": optionally record how this stock was paid for.
     recordCost: v.optional(
       v.union(
@@ -76,6 +107,7 @@ export const create = mutation({
     );
     const now = Date.now();
     const { recordCost, neighborId, ...itemFields } = args;
+    if (args.imageId) await checkPhoto(ctx, args.imageId);
 
     const itemId = await ctx.db.insert("inventory", {
       ...itemFields,
@@ -172,15 +204,24 @@ export const update = mutation({
     supplier: v.optional(v.string()),
     supplierId: v.optional(v.id("suppliers")),
     expiryDate: v.optional(v.number()),
+    imageId: v.optional(v.id("_storage")), // a new photo replaces the old one
+    removePhoto: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const item = await ctx.db.get(args.id);
     if (!item) throw new Error("Item not found");
     await requirePermission(ctx, item.businessId, "edit_inventory");
-    const { id, ...patch } = args;
-    const clean = Object.fromEntries(
+    const { id, removePhoto, ...patch } = args;
+    if (patch.imageId) await checkPhoto(ctx, patch.imageId);
+    const clean: Record<string, any> = Object.fromEntries(
       Object.entries(patch).filter(([_, v]) => v !== undefined)
     );
+    // Replacing or removing the photo: delete the old file so it doesn't pile up
+    const replacing = patch.imageId && patch.imageId !== item.imageId;
+    if (item.imageId && (replacing || (removePhoto && !patch.imageId))) {
+      await ctx.storage.delete(item.imageId);
+    }
+    if (removePhoto && !patch.imageId) clean.imageId = undefined;
     await ctx.db.patch(id, clean);
   },
 });
@@ -203,6 +244,7 @@ export const remove = mutation({
     const item = await ctx.db.get(args.id);
     if (!item) return;
     await requirePermission(ctx, item.businessId, "edit_inventory");
+    if (item.imageId) await ctx.storage.delete(item.imageId);
     await ctx.db.delete(args.id);
   },
 });

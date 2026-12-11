@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useAction, useQuery } from "convex/react";
+import { loadImageFromUrl } from "@/lib/image";
 import { api } from "@/convex/_generated/api";
 import { useBusiness } from "@/components/dashboard/business-context";
 import { formatNaira } from "@/lib/currency";
@@ -266,6 +267,8 @@ export default function AdvertStudioPage() {
   const [tone, setTone] = useState("friendly");
   const [language, setLanguage] = useState("english");
   const [image, setImage] = useState<HTMLImageElement | null>(null);
+  // "stock" = the photo saved with the stock item, "upload" = picked here
+  const [imageSource, setImageSource] = useState<"stock" | "upload" | null>(null);
 
   const [headline, setHeadline] = useState("");
   const [caption, setCaption] = useState("");
@@ -331,6 +334,21 @@ export default function AdvertStudioPage() {
     if (p) {
       setProductName(p.name);
       setPrice(formatNaira(p.sellingPrice));
+      // Use the photo saved with this stock item, unless the user already
+      // picked a different picture for this advert.
+      if (p.imageUrl && imageSource !== "upload") {
+        loadImageFromUrl(p.imageUrl)
+          .then((img) => {
+            setImage(img);
+            setImageSource("stock");
+          })
+          .catch(() =>
+            toast.error("Could not load this item's stock photo. You can add one below.")
+          );
+      } else if (!p.imageUrl && imageSource === "stock") {
+        setImage(null);
+        setImageSource(null);
+      }
     }
   };
 
@@ -343,7 +361,10 @@ export default function AdvertStudioPage() {
   const onPhoto = (file: File | undefined) => {
     if (!file) return;
     const img = new Image();
-    img.onload = () => setImage(img);
+    img.onload = () => {
+      setImage(img);
+      setImageSource("upload");
+    };
     img.src = URL.createObjectURL(file);
   };
 
@@ -525,11 +546,24 @@ export default function AdvertStudioPage() {
                   <ImagePlus className="w-4 h-4" /> {image ? "Change photo" : "Add photo"}
                 </button>
                 {image && (
-                  <button onClick={() => setImage(null)} className="sabi-btn-secondary text-xs">
+                  <button
+                    onClick={() => {
+                      setImage(null);
+                      setImageSource(null);
+                    }}
+                    className="sabi-btn-secondary text-xs"
+                  >
                     Remove
                   </button>
                 )}
               </div>
+              <p className="text-xs text-[var(--text-muted)] mt-2">
+                {imageSource === "stock"
+                  ? "Using the photo saved with this stock item."
+                  : productId && !image
+                  ? "This item has no stock photo yet. Add one in Inventory and it will appear here automatically."
+                  : "Items with a photo in Inventory fill this in for you."}
+              </p>
             </div>
           </div>
 
